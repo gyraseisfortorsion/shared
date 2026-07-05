@@ -89,5 +89,8 @@ class Recording(Base):
     is_rejection: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
     rejection_explanation: Mapped[str | None] = mapped_column(Text, nullable=True)
     possible_drug_name: Mapped[str | None] = mapped_column(Text, nullable=True)
+    is_upsell: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    upsell_explanation: Mapped[str | None] = mapped_column(Text, nullable=True)
+    upsell_product_name: Mapped[str | None] = mapped_column(Text, nullable=True)
     analysis: Mapped[str | None] = mapped_column(Text, nullable=True)
     analyzed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
