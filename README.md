@@ -14,7 +14,6 @@ The initial migration represents the schema that already exists in production. F
 database, do not run `upgrade` first. Mark it as already applied:
 
 ```bash
-cd alphamed_prod/shared
 uv sync --group migration
 DATABASE_URL=postgresql+asyncpg://USER:PASSWORD@HOST:5432/DB uv run alembic stamp 9fe7951d61a0
 ```
