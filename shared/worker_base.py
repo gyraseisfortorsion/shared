@@ -81,6 +81,19 @@ class AbstractWorker(ABC):
         self._running = False
         logger.info("%s stopping after current item.", self.__class__.__name__)
 
+    async def run_once(self) -> uuid.UUID | None:
+        """Claim and process at most one item.
+
+        This bounded execution mode is suitable for request-scoped runtimes such
+        as Vercel Functions. Long-running Docker workers should continue to call
+        ``run()``.
+        """
+        claimed = await self._claim_next()
+        if claimed is None:
+            return None
+        await self._run_process(claimed)
+        return claimed
+
     # ------------------------------------------------------------------
     # Internal — implemented in Task 5
     # ------------------------------------------------------------------

@@ -4,6 +4,10 @@ This package owns the shared SQLAlchemy models and Alembic migrations for produc
 Alembic stores its version table in `DB_SCHEMA` (`alphamed` by default) as
 `alphamed.alembic_version`, so it does not collide with other projects that share the same database.
 
+This repository is a library and migration project, not a standalone web application. It is consumed
+as the public `shared/` Git submodule by the API and worker deployments. Do not create a separate
+Vercel project for it; Vercel includes the pinned submodule automatically when building those services.
+
 ## Existing Production Database
 
 The initial migration represents the schema that already exists in production. For an existing
