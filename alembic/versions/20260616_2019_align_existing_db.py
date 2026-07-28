@@ -72,13 +72,49 @@ def upgrade() -> None:
 
     op.execute("ALTER TABLE recordings ADD COLUMN IF NOT EXISTS recorded_at timestamptz")
     op.execute(
-        "UPDATE recordings SET recorded_at = COALESCE(created_at, now()) WHERE recorded_at IS NULL"
+        """
+        DO $$
+        BEGIN
+            IF EXISTS (
+                SELECT 1
+                FROM information_schema.columns
+                WHERE table_schema = current_schema()
+                  AND table_name = 'recordings'
+                  AND column_name = 'created_at'
+            ) THEN
+                UPDATE recordings
+                SET recorded_at = COALESCE(created_at, now())
+                WHERE recorded_at IS NULL;
+            ELSE
+                UPDATE recordings SET recorded_at = now() WHERE recorded_at IS NULL;
+            END IF;
+        END
+        $$;
+        """
     )
     op.execute("ALTER TABLE recordings ALTER COLUMN recorded_at SET NOT NULL")
 
     op.execute("ALTER TABLE recordings ADD COLUMN IF NOT EXISTS uploaded_at timestamptz")
     op.execute(
-        "UPDATE recordings SET uploaded_at = COALESCE(created_at, now()) WHERE uploaded_at IS NULL"
+        """
+        DO $$
+        BEGIN
+            IF EXISTS (
+                SELECT 1
+                FROM information_schema.columns
+                WHERE table_schema = current_schema()
+                  AND table_name = 'recordings'
+                  AND column_name = 'created_at'
+            ) THEN
+                UPDATE recordings
+                SET uploaded_at = COALESCE(created_at, now())
+                WHERE uploaded_at IS NULL;
+            ELSE
+                UPDATE recordings SET uploaded_at = now() WHERE uploaded_at IS NULL;
+            END IF;
+        END
+        $$;
+        """
     )
     op.execute("ALTER TABLE recordings ALTER COLUMN uploaded_at SET NOT NULL")
     op.execute("ALTER TABLE recordings ALTER COLUMN uploaded_at SET DEFAULT now()")
