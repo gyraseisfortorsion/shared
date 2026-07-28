@@ -1,16 +1,21 @@
-"""SQLAlchemy ORM models shared across all server components.
-
-Two tables (schema controlled by DB_SCHEMA env var, default "alphamed"):
-  devices    — registered pharmacy PCs with hashed API keys
-  recordings — one row per audio utterance, drives the worker pipeline via status
-"""
+"""SQLAlchemy ORM models shared across all server components."""
 from __future__ import annotations
 
 import enum
 import uuid
 from datetime import datetime, timezone
 
-from sqlalchemy import UUID, Boolean, DateTime, Float, Integer, MetaData, Text
+from sqlalchemy import (
+    UUID,
+    Boolean,
+    CheckConstraint,
+    DateTime,
+    Float,
+    ForeignKey,
+    Integer,
+    MetaData,
+    Text,
+)
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 from shared.config import settings
@@ -45,6 +50,44 @@ class Device(Base):
     revoked: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     last_heartbeat_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     registered_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=lambda: datetime.now(timezone.utc),
+    )
+
+
+class LicenseKey(Base):
+    __tablename__ = "license_keys"
+    __table_args__ = (
+        CheckConstraint(
+            """
+            (is_activated = false AND activated_device_id IS NULL AND activated_at IS NULL)
+            OR
+            (is_activated = true AND activated_device_id IS NOT NULL AND activated_at IS NOT NULL)
+            """,
+            name="ck_license_keys_activation_state",
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
+    )
+    key_hash: Mapped[str] = mapped_column(Text, nullable=False, unique=True)
+    key_hint: Mapped[str] = mapped_column(Text, nullable=False)
+    is_activated: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        default=False,
+        index=True,
+    )
+    activated_device_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey(f"{settings.db_schema}.devices.id", ondelete="RESTRICT"),
+        nullable=True,
+        unique=True,
+    )
+    activated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         nullable=False,
         default=lambda: datetime.now(timezone.utc),
