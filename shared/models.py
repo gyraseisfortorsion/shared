@@ -22,6 +22,9 @@ from shared.config import settings
 
 
 class RecordingStatus(str, enum.Enum):
+    PENDING_FILTER = "PENDING_FILTER"
+    FILTERING = "FILTERING"
+    FILTER_FAILED = "FILTER_FAILED"
     SAVED = "SAVED"
     TRANSCRIBING = "TRANSCRIBING"
     TRANSCRIBED = "TRANSCRIBED"
