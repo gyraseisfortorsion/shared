@@ -1,14 +1,4 @@
-"""Abstract base class for PostgreSQL-polling workers.
-
-Pattern:
-  SELECT id FROM recordings
-  WHERE  status = :target AND (locked_until IS NULL OR locked_until < NOW())
-  ORDER  BY recorded_at ASC
-  LIMIT  1
-  FOR UPDATE SKIP LOCKED;
-
-Each worker subclass declares which status it polls for and implements process().
-"""
+"""Shared PostgreSQL queue worker with concurrent, lock-safe processing."""
 from __future__ import annotations
 
 import asyncio
@@ -16,7 +6,7 @@ import logging
 import signal
 import uuid
 from abc import ABC, abstractmethod
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import select
 
@@ -25,21 +15,15 @@ from shared.models import Recording
 
 logger = logging.getLogger(__name__)
 
-_MAX_RETRIES = 3
-
 
 class AbstractWorker(ABC):
-    """Poll the recordings table and process one row at a time.
+    """Poll a PostgreSQL status queue using independent processing slots."""
 
-    Subclasses must implement:
-      - target_status()      the RecordingStatus value to poll for
-      - in_progress_status() the RecordingStatus value set when claiming
-      - lock_minutes()       how long locked_until is set (minutes)
-      - process(row_id)      business logic for this worker
-    """
-
-    def __init__(self, poll_interval: float = 3.0) -> None:
+    def __init__(self, poll_interval: float = 3.0, concurrency: int = 1) -> None:
+        if concurrency < 1:
+            raise ValueError("concurrency must be at least 1")
         self.poll_interval = poll_interval
+        self.concurrency = concurrency
         self._running = False
 
     @abstractmethod
@@ -53,19 +37,26 @@ class AbstractWorker(ABC):
 
     @abstractmethod
     async def process(self, row_id: uuid.UUID) -> None:
-        """Process a single claimed recording. Raise on failure — caller handles retry."""
+        """Process a claimed row and persist its success status."""
         ...
 
     async def run(self) -> None:
-        """Main polling loop. Blocks until SIGTERM/SIGINT."""
+        """Run polling slots until SIGTERM or SIGINT requests shutdown."""
         self._running = True
         self._install_signal_handlers()
         logger.info(
-            "%s started — polling for status=%s every %.1fs",
+            "%s started: status=%s concurrency=%d poll_interval=%.1fs",
             self.__class__.__name__,
             self.target_status(),
+            self.concurrency,
             self.poll_interval,
         )
+        async with asyncio.TaskGroup() as group:
+            for slot in range(self.concurrency):
+                group.create_task(self._run_slot(slot))
+
+    async def _run_slot(self, slot: int) -> None:
+        """Continuously claim and process work for one concurrency slot."""
         while self._running:
             try:
                 claimed = await self._claim_next()
@@ -74,35 +65,23 @@ class AbstractWorker(ABC):
                 else:
                     await asyncio.sleep(self.poll_interval)
             except Exception:
-                logger.exception("Unexpected error in polling loop")
+                logger.exception("Unexpected error in polling slot %d", slot)
                 await asyncio.sleep(self.poll_interval)
 
     async def stop(self) -> None:
         self._running = False
-        logger.info("%s stopping after current item.", self.__class__.__name__)
+        logger.info("%s stopping after active items complete", self.__class__.__name__)
 
     async def run_once(self) -> uuid.UUID | None:
-        """Claim and process at most one item.
-
-        This bounded execution mode is suitable for request-scoped runtimes such
-        as Vercel Functions. Long-running Docker workers should continue to call
-        ``run()``.
-        """
+        """Claim and process at most one item for request-scoped runtimes."""
         claimed = await self._claim_next()
         if claimed is None:
             return None
         await self._run_process(claimed)
         return claimed
 
-    # ------------------------------------------------------------------
-    # Internal — implemented in Task 5
-    # ------------------------------------------------------------------
-
     async def _claim_next(self) -> uuid.UUID | None:
-        """Atomically claim the oldest unclaimed row for this worker's target status.
-
-        Returns the row id if claimed, None if the queue is empty.
-        """
+        """Atomically claim the oldest available row without blocking peers."""
         async with AsyncSessionLocal() as session:
             async with session.begin():
                 result = await session.execute(
@@ -111,7 +90,7 @@ class AbstractWorker(ABC):
                         Recording.status == self.target_status(),
                         (
                             Recording.locked_until.is_(None)
-                            | (Recording.locked_until < datetime.now(timezone.utc))
+                            | (Recording.locked_until < datetime.now(UTC))
                         ),
                     )
                     .order_by(Recording.recorded_at.asc())
@@ -123,7 +102,7 @@ class AbstractWorker(ABC):
                     return None
 
                 recording.status = self.in_progress_status()
-                recording.locked_until = datetime.now(timezone.utc) + timedelta(
+                recording.locked_until = datetime.now(UTC) + timedelta(
                     minutes=self.lock_minutes()
                 )
                 session.add(recording)
@@ -136,12 +115,7 @@ class AbstractWorker(ABC):
                 return recording.id
 
     async def _run_process(self, row_id: uuid.UUID) -> None:
-        """Call process(), update status on success, handle failure.
-
-        The concrete process() implementation is responsible for setting the
-        success status. On failure, leave the in-progress status and lock in
-        place so the reaper/lock expiry policy can retry or fail the row.
-        """
+        """Run business logic and preserve errors for lock-expiry recovery."""
         try:
             await self.process(row_id)
         except Exception as exc:
