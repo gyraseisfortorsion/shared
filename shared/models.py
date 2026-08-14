@@ -16,6 +16,7 @@ from sqlalchemy import (
     MetaData,
     Text,
 )
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 from shared.config import settings
@@ -129,6 +130,12 @@ class Recording(Base):
 
     # Populated by TranscriptionWorker
     transcription: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # Diarized turns from the STT provider:
+    #   [{"role": "клиент"|"продавец"|null, "spk": 0|1|null,
+    #     "text": str, "start": float|null, "end": float|null}, ...]
+    # NULL for recordings transcribed before diarization existed; [] when the
+    # provider returned no turns. Kept raw so the API owns the presentation.
+    dialog: Mapped[list | None] = mapped_column(JSONB, nullable=True)
     transcribed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     # Populated by LLMWorker
