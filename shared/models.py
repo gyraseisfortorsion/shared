@@ -129,6 +129,11 @@ class Recording(Base):
     error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     # Populated by TranscriptionWorker
+    # A submitted Yotta job must survive worker restarts and polling retries.
+    yotta_job_id: Mapped[str | None] = mapped_column(Text, nullable=True)
+    yotta_submission_started_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
     transcription: Mapped[str | None] = mapped_column(Text, nullable=True)
     # Diarized turns from the STT provider:
     #   [{"role": "клиент"|"продавец"|null, "spk": 0|1|null,
